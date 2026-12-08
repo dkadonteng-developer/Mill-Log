@@ -1,5 +1,5 @@
-// Public frontend values only. Never paste a secret or service_role key here.
+// Public frontend configuration. Database access is governed by authentication and RLS.
 window.HANDOVER_CONFIG = Object.freeze({
-  url: "",
-  publishableKey: ""
+  url: "https://crotsaulwckgbdlsrqxq.supabase.co",
+  publishableKey: "sb_publishable_lAbJHLZnq3DtS1am-5p5ow_5OkGDeK-"
 });
