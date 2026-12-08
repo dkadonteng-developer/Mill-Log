@@ -265,6 +265,7 @@
     .shift-panel .field label,.stop-row .field label{font-size:14px}
   }
 
+  [hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -347,16 +348,18 @@
 
   </main>
 
-  <!-- ============ ADMIN VIEW ============ -->
+  <!-- ============ HISTORY VIEW ============ -->
   <main id="adminView" style="display:none;">
     <div class="view-heading"><h2>History</h2></div>
 
-    <div id="adminLock" class="panel" style="max-width:380px;margin:40px auto;text-align:center;">
-      <div style="font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-soft);margin-bottom:10px;font-weight:600;">Admin access</div>
-      <p style="font-size:13px;color:var(--ink-soft);margin:0 0 16px;">Enter the admin password to view submitted logs.</p>
-      <input id="adminPassword" type="password" aria-label="Admin password" placeholder="Password" style="margin-bottom:10px;" onkeydown="if(event.key==='Enter')checkAdminPassword()">
-      <button class="btn-primary" style="width:100%;" onclick="checkAdminPassword()">Unlock admin view</button>
-      <div id="adminError" role="alert" style="color:var(--danger);font-size:12px;margin-top:10px;display:none;">Incorrect password.</div>
+    <div id="adminLock" class="panel" style="max-width:420px;margin:16px auto;">
+      <h3 class="panel-title">Sign in</h3>
+      <form onsubmit="event.preventDefault();checkAdminPassword()">
+        <div class="field"><label for="adminEmail">Email</label><input id="adminEmail" type="email" autocomplete="username" required></div>
+        <div class="field"><label for="adminPassword">Password</label><input id="adminPassword" type="password" autocomplete="current-password" required></div>
+        <button id="signInBtn" class="btn-primary" style="width:100%;" type="submit">Sign in</button>
+        <div id="adminError" role="alert" style="color:var(--danger);font-size:13px;margin-top:10px;display:none;"></div>
+      </form>
     </div>
 
     <div id="adminContent" style="display:none;">
@@ -367,7 +370,9 @@
         <button id="subLogs" aria-pressed="false" onclick="switchAdminSub('logs')">Log entries</button>
         <button id="subTrash" aria-pressed="false" onclick="switchAdminSub('trash')">Recycle bin <span class="count" id="trashCount"></span></button>
       </nav>
-      <button class="logout-btn" onclick="adminLogout()">⏻ Log out</button>
+      <button class="logout-btn" onclick="loadLogs()">Refresh</button>
+      <button id="importLocalBtn" class="btn-secondary" onclick="importDeviceLogs()" hidden>Import device logs</button>
+      <button class="logout-btn" onclick="adminLogout()">Sign out</button>
     </div>
 
     <div class="stat-row" id="statRow"></div>
@@ -440,6 +445,9 @@
 
 <div id="toastHost" role="status" aria-live="polite"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="cloud-config.js"></script>
+<script src="cloud.js"></script>
 <script>
 let stopIdCounter = 0;
 let allLogs = [];
@@ -448,107 +456,15 @@ let selectedLogIds = new Set();
 let allTrash = [];
 let adminSub = 'overview';
 
-/* ---- Storage wrapper ----
-   Uses the native window.storage bridge when it's available (e.g. running as a
-   live Claude artifact). If that bridge is missing or a call throws — which
-   happens when this file is opened directly, hosted on GitHub Pages, or
-   previewed somewhere without the bridge — everything falls back to the
-   browser's own localStorage so the app still works. Note: the localStorage
-   fallback is per-browser/per-device only; it will not sync log entries
-   between different computers viewing the page. */
-const LS_PREFIX = 'ghacemMillLog:';
-let storageMode = null; // 'bridge' | 'local', set on first successful call
-
-function lsFullKey(key, shared){
-  return LS_PREFIX + (shared ? 'shared:' : 'local:') + key;
-}
-
-const Store = {
-  async get(key, shared){
-    if(typeof window.storage !== 'undefined' && window.storage){
-      try{
-        const r = await window.storage.get(key, shared);
-        storageMode = 'bridge';
-        return r;
-      }catch(e){ /* fall through to localStorage */ }
-    }
-    storageMode = storageMode || 'local';
-    const raw = localStorage.getItem(lsFullKey(key, shared));
-    if(raw === null) return null;
-    return { key, value: raw, shared: !!shared };
-  },
-  async set(key, value, shared){
-    if(typeof window.storage !== 'undefined' && window.storage){
-      try{
-        const r = await window.storage.set(key, value, shared);
-        if(r){ storageMode = 'bridge'; return r; }
-      }catch(e){ /* fall through to localStorage */ }
-    }
-    try{
-      localStorage.setItem(lsFullKey(key, shared), value);
-      storageMode = storageMode || 'local';
-      return { key, value, shared: !!shared };
-    }catch(e){
-      console.error('Local storage write failed', e);
-      return null;
-    }
-  },
-  async delete(key, shared){
-    if(typeof window.storage !== 'undefined' && window.storage){
-      try{
-        const r = await window.storage.delete(key, shared);
-        storageMode = 'bridge';
-        return r;
-      }catch(e){ /* fall through to localStorage */ }
-    }
-    localStorage.removeItem(lsFullKey(key, shared));
-    storageMode = storageMode || 'local';
-    return { key, deleted:true, shared: !!shared };
-  },
-  async list(prefix, shared){
-    if(typeof window.storage !== 'undefined' && window.storage){
-      try{
-        const r = await window.storage.list(prefix, shared);
-        storageMode = 'bridge';
-        return r;
-      }catch(e){ /* fall through to localStorage */ }
-    }
-    storageMode = storageMode || 'local';
-    const fullPrefix = LS_PREFIX + (shared ? 'shared:' : 'local:') + (prefix||'');
-    const keys = [];
-    for(let i=0;i<localStorage.length;i++){
-      const k = localStorage.key(i);
-      if(k && k.startsWith(fullPrefix)){
-        keys.push(k.slice((LS_PREFIX + (shared?'shared:':'local:')).length));
-      }
-    }
-    return { keys, prefix, shared: !!shared };
-  }
-};
-
-function maybeShowStorageModeBanner(){
-  if(storageMode === 'local'){
-    showToast('Running in local browser storage — entries stay on this device only.');
-  }
-}
-
-/* ---- Client-side cache (stale-while-revalidate) ----
-   Speeds up opening the admin view: the last-known logs/trash are painted
-   immediately from a local cache while a fresh copy is fetched in the
-   background, then the view quietly updates once the real data arrives. */
-const CACHE_KEY_LOGS = 'ghacemMillLog:cache:logs';
-const CACHE_KEY_TRASH = 'ghacemMillLog:cache:trash';
-
-function readCache(key){
-  try{
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : null;
-  }catch(e){ return null; }
-}
-
-function writeCache(key, data){
-  try{ localStorage.setItem(key, JSON.stringify(data)); }catch(e){ /* quota or unavailable — safe to ignore */ }
-}
+/* Shared cloud records only; never silently fall back to device storage. */
+const Store = window.MillCloud;
+const CACHE_KEY_LOGS = 'logs';
+const CACHE_KEY_TRASH = 'trash';
+function readCache(){ return null; }
+function writeCache(){ /* Cloud data is not persisted to the browser. */ }
+function maybeShowStorageModeBanner(){}
+let pendingSave = false;
+let authGeneration = 0;
 
 function periodClass(period){
   if(period.startsWith('22')) return 'night';
@@ -569,11 +485,11 @@ function addStopRow(prefill){
     <div class="grid5">
       <div class="field" style="margin-bottom:0;">
         <label for="${id}-timeStopped">Stopped</label>
-        <input type="time" id="${id}-timeStopped" class="f-timeStopped" value="${prefill?.timeStopped||''}">
+        <input type="time" id="${id}-timeStopped" class="f-timeStopped" value="${escapeHtml(prefill?.timeStopped)}">
       </div>
       <div class="field" style="margin-bottom:0;">
         <label for="${id}-timeStarted">Started</label>
-        <input type="time" id="${id}-timeStarted" class="f-timeStarted" value="${prefill?.timeStarted||''}" oninput="recalcTotal()">
+        <input type="time" id="${id}-timeStarted" class="f-timeStarted" value="${escapeHtml(prefill?.timeStarted)}" oninput="recalcTotal()">
       </div>
       <div class="field" style="margin-bottom:0;">
         <label for="${id}-dtime">Duration (h)</label>
@@ -581,11 +497,11 @@ function addStopRow(prefill){
       </div>
       <div class="field" style="margin-bottom:0;">
         <label for="${id}-reason">Reason</label>
-        <input type="text" id="${id}-reason" class="f-reason" placeholder="Add reason" value="${prefill?.reason||''}">
+        <input type="text" id="${id}-reason" class="f-reason" placeholder="Add reason" value="${escapeHtml(prefill?.reason)}">
       </div>
       <div class="field" style="margin-bottom:0;">
         <label for="${id}-action">Action</label>
-        <input type="text" id="${id}-action" class="f-action" placeholder="Add action" value="${prefill?.action||''}">
+        <input type="text" id="${id}-action" class="f-action" placeholder="Add action" value="${escapeHtml(prefill?.action)}">
       </div>
     </div>
   `;
@@ -630,6 +546,12 @@ function showToast(msg, icon){
 }
 
 async function submitLog(){
+  if(!Store.role){
+    if(!Store.configured){ showToast("Cloud storage is not configured."); return; }
+    pendingSave=true; switchView("admin"); showToast("Sign in to save your log."); return;
+  }
+  const saveButton = document.querySelector(".save-panel .btn-primary");
+  if(saveButton.disabled) return;
   const mill = document.getElementById('millNo').value.trim();
   const period = document.getElementById('period').value;
   const shift = document.getElementById('shift').value.trim();
@@ -666,17 +588,21 @@ async function submitLog(){
     createdAt: new Date().toISOString()
   };
 
+  saveButton.disabled=true;
+  saveButton.textContent='Saving…';
   try{
     const result = await Store.set('log:' + entry.id, JSON.stringify(entry), true);
     if(!result){
       showToast('Could not save. Try again.');
       return;
     }
-    showToast('Log entry saved for ' + mill + ' — ' + periodLabel(period));
+    showToast('Saved to cloud.');
     resetForm();
   }catch(e){
     showToast('Storage error — could not save entry.');
     console.error(e);
+  }finally{
+    saveButton.disabled=false; saveButton.textContent='Save log';
   }
 }
 
@@ -689,7 +615,7 @@ function resetForm(){
   addStopRow();
 }
 
-const ADMIN_PASSWORD = 'ghacem2026';
+
 let adminUnlocked = false;
 
 function switchView(view){
@@ -699,42 +625,78 @@ function switchView(view){
   document.getElementById('navAdmin').classList.toggle('active', view==='admin');
   document.getElementById('navEntry').setAttribute('aria-pressed', String(view==='entry'));
   document.getElementById('navAdmin').setAttribute('aria-pressed', String(view==='admin'));
+  if(view==='entry') pendingSave=false;
   if(view==='admin'){
-    if(adminUnlocked){
+    if(adminUnlocked && Store.role){
       loadLogs();
     }else{
       document.getElementById('adminLock').style.display = '';
       document.getElementById('adminContent').style.display = 'none';
       document.getElementById('adminPassword').value = '';
       document.getElementById('adminError').style.display = 'none';
-      setTimeout(()=>document.getElementById('adminPassword').focus(), 50);
+      setTimeout(()=>document.getElementById('adminEmail').focus(), 50);
     }
   }
 }
 
-function checkAdminPassword(){
-  const entered = document.getElementById('adminPassword').value;
-  if(entered === ADMIN_PASSWORD){
-    adminUnlocked = true;
-    document.getElementById('adminLock').style.display = 'none';
-    document.getElementById('adminContent').style.display = '';
-    loadLogs();
-  }else{
-    document.getElementById('adminError').style.display = '';
-  }
+async function checkAdminPassword(){
+  const email=document.getElementById('adminEmail').value.trim();
+  const password=document.getElementById('adminPassword').value;
+  const error=document.getElementById('adminError');
+  const btn=document.getElementById('signInBtn');
+  if(btn.disabled) return;
+  btn.disabled=true;
+  error.style.display='none';
+  try{
+    const role=await Store.signIn(email,password);
+    authGeneration++;
+    adminUnlocked=true;
+    document.getElementById('adminPassword').value='';
+    document.getElementById('adminLock').style.display='none';
+    document.getElementById('adminContent').style.display='';
+    document.getElementById('subTrash').style.display=role==='admin'?'':'none';
+    document.getElementById('importLocalBtn').hidden=role!=='admin';
+    detectStorageMode();
+    if(pendingSave){ pendingSave=false; switchView('entry'); showToast('Signed in. Tap Save log.'); }
+    else { switchAdminSub('logs'); await loadLogs(); }
+  }catch(e){
+    error.textContent=e.message||'Could not sign in.';
+    error.style.display='';
+  }finally{btn.disabled=false;}
 }
 
-function adminLogout(){
-  adminUnlocked = false;
-  selectedLogIds.clear();
-  openLogIds.clear();
-  adminSub = 'overview';
-  switchAdminSub('overview');
-  switchView('entry');
-  showToast('Logged out of admin view.');
+async function adminLogout(){
+  authGeneration++;
+  adminUnlocked=false;
+  await Store.signOut();
+  selectedLogIds.clear(); openLogIds.clear(); allLogs=[]; allTrash=[];
+  document.getElementById('logList').replaceChildren();
+  document.getElementById('trashList').replaceChildren();
+  document.getElementById('statRow').replaceChildren();
+  document.querySelectorAll('.chart-host').forEach(el=>el.replaceChildren());
+  document.getElementById('adminContent').style.display='none';
+  document.getElementById('adminLock').style.display='';
+  document.getElementById('adminEmail').value='';
+  document.getElementById('adminPassword').value='';
+  pendingSave=false; resetForm(); adminSub='overview';
+  detectStorageMode(); switchView('entry'); showToast('Signed out.');
+}
+
+async function importDeviceLogs(){
+  if(Store.role!=='admin') return;
+  if(!confirm('Upload this device’s saved logs to the shared database? Existing cloud records will not be overwritten.')) return;
+  const button=document.getElementById('importLocalBtn');
+  button.disabled=true;
+  try{
+    const result=await Store.importLocal();
+    showToast(result.uploaded+' uploaded, '+result.skipped+' skipped, '+result.invalid+' invalid.');
+    await loadLogs();
+  }catch(e){showToast('Import incomplete. Retry safely.');}
+  finally{button.disabled=false;}
 }
 
 function switchAdminSub(view){
+  if(view==="trash" && Store.role!=="admin") view="logs";
   adminSub = view;
   document.getElementById('subviewOverview').style.display = view==='overview' ? '' : 'none';
   document.getElementById('subviewLogs').style.display = view==='logs' ? '' : 'none';
@@ -750,6 +712,8 @@ function switchAdminSub(view){
 }
 
 async function loadLogs(){
+  if(!Store.role) return;
+  const generation=authGeneration;
   // Paint instantly from cache while the fresh fetch runs in the background —
   // makes the admin view feel instant instead of waiting on every open.
   const cached = readCache(CACHE_KEY_LOGS);
@@ -769,17 +733,18 @@ async function loadLogs(){
       try{
         const r = await Store.get(k, true);
         if(r) logs.push(JSON.parse(r.value));
-      }catch(e){}
+      }catch(e){ console.error('Invalid or unreadable log',e); }
     }
     logs.sort((a,b)=> (b.recordedDate||'').localeCompare(a.recordedDate||'') || (b.createdAt||'').localeCompare(a.createdAt||''));
+    if(generation!==authGeneration || !Store.role) return;
     allLogs = logs;
     writeCache(CACHE_KEY_LOGS, logs);
     const validIds = new Set(logs.map(l=>l.id));
     [...selectedLogIds].forEach(id=>{ if(!validIds.has(id)) selectedLogIds.delete(id); });
     populateMillFilter();
     renderAdmin();
-    await loadTrash();
-    if(adminSub==='overview') renderCharts();
+    if(Store.role==="admin") await loadTrash();
+    if(generation===authGeneration && adminSub==='overview') renderCharts();
   }catch(e){
     if(!cached || !cached.length){
       document.getElementById('logList').innerHTML = '<div class="empty-state">Could not load log entries.</div>';
@@ -792,7 +757,7 @@ function populateMillFilter(){
   const sel = document.getElementById('filterMill');
   const current = sel.value;
   const mills = [...new Set(allLogs.map(l=>l.mill))].sort();
-  sel.innerHTML = '<option value="">All mills</option>' + mills.map(m=>`<option value="${m}">${m}</option>`).join('');
+  sel.innerHTML = '<option value="">All mills</option>' + mills.map(m=>`<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
   sel.value = current;
 }
 
@@ -848,8 +813,8 @@ function renderAdmin(){
     const downtimeClass = l.totalDowntime > 0 ? '' : 'zero';
     const stopsRows = (l.stops||[]).map(s=>`
       <tr>
-        <td>${s.timeStopped||'—'}</td>
-        <td>${s.timeStarted||'—'}</td>
+        <td>${escapeHtml(s.timeStopped)||'—'}</td>
+        <td>${escapeHtml(s.timeStarted)||'—'}</td>
         <td>${s.dtime.toFixed(1)}</td>
         <td class="reason">${escapeHtml(s.reason)||'—'}</td>
         <td class="action">${escapeHtml(s.action)||'—'}</td>
@@ -863,7 +828,7 @@ function renderAdmin(){
             <input type="checkbox" class="row-check" aria-label="Select log entry" ${isChecked?'checked':''} onclick="event.stopPropagation()" onchange="toggleSelectLog('${l.id}', this.checked)">
             <span class="badge badge-${cls}">${periodLabel(l.period)}</span>
             <span class="mill">${escapeHtml(l.mill)}</span>
-            <span class="date">${l.recordedDate||'—'}</span>
+            <span class="date">${escapeHtml(l.recordedDate)||'—'}</span>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <span class="downtime-pill ${downtimeClass}">${l.totalDowntime.toFixed(1)} hrs down</span>
@@ -882,7 +847,7 @@ function renderAdmin(){
           </table>
           </div>
           <div style="margin-top:12px;display:flex;justify-content:flex-end;">
-            <button class="del-btn" onclick="deleteLog(event,'${l.id}')">Delete entry</button>
+            ${Store.role==="admin" ? `<button class="del-btn" onclick="deleteLog(event,'${l.id}')">Delete entry</button>` : ""}
           </div>
         </div>
       </div>
@@ -926,13 +891,12 @@ function updateSelectionSummary(){
 /* ---- Recycle bin ---- */
 async function deleteLog(evt, id){
   evt.stopPropagation();
+  if(Store.role!=="admin") return;
   if(!confirm('Move this log entry to the recycle bin?')) return;
   const item = allLogs.find(l=>l.id===id);
   if(!item) return;
   try{
-    const trashed = {...item, deletedAt: new Date().toISOString()};
-    await Store.set('trash:' + id, JSON.stringify(trashed), true);
-    await Store.delete('log:' + id, true);
+    await Store.move(id,true);
     allLogs = allLogs.filter(l=>l.id!==id);
     selectedLogIds.delete(id);
     writeCache(CACHE_KEY_LOGS, allLogs);
@@ -947,6 +911,8 @@ async function deleteLog(evt, id){
 }
 
 async function loadTrash(){
+  if(Store.role!=="admin") return;
+  const generation=authGeneration;
   const cached = readCache(CACHE_KEY_TRASH);
   if(cached){
     allTrash = cached;
@@ -965,6 +931,7 @@ async function loadTrash(){
       }catch(e){}
     }
     items.sort((a,b)=>(b.deletedAt||'').localeCompare(a.deletedAt||''));
+    if(generation!==authGeneration || Store.role!=="admin") return;
     allTrash = items;
     writeCache(CACHE_KEY_TRASH, items);
     const countEl = document.getElementById('trashCount');
@@ -987,7 +954,7 @@ function renderTrash(){
       <div class="trash-left">
         <span class="badge badge-${periodClass(l.period)}">${periodLabel(l.period)}</span>
         <span class="mill">${escapeHtml(l.mill)}</span>
-        <span class="trash-meta">${l.recordedDate||'—'} · ${(l.totalDowntime||0).toFixed(1)} hrs down · deleted ${l.deletedAt ? new Date(l.deletedAt).toLocaleString() : '—'}</span>
+        <span class="trash-meta">${escapeHtml(l.recordedDate)||'—'} · ${(l.totalDowntime||0).toFixed(1)} hrs down · deleted ${l.deletedAt ? new Date(l.deletedAt).toLocaleString() : '—'}</span>
       </div>
       <div class="trash-actions">
         <button class="restore-btn" onclick="restoreLog('${l.id}')">↺ Restore</button>
@@ -1003,8 +970,7 @@ async function restoreLog(id){
   const restored = {...item};
   delete restored.deletedAt;
   try{
-    await Store.set('log:' + id, JSON.stringify(restored), true);
-    await Store.delete('trash:' + id, true);
+    await Store.move(id,false);
     await loadTrash();
     await loadLogs();
     renderTrash();
@@ -1221,7 +1187,7 @@ function exportRecords(type){
       if(y > 175){ doc.addPage(); y = 16; }
       doc.setFontSize(10);
       doc.setFont(undefined,'bold');
-      doc.text(`${l.mill}  |  ${periodLabel(l.period)}  |  ${l.recordedDate||'—'}  |  Shift ${l.shift||'—'}  |  Supervisor: ${l.supervisor||'—'}  |  Downtime: ${(l.totalDowntime||0).toFixed(1)} hrs`, 14, y);
+      doc.text(`${l.mill}  |  ${periodLabel(l.period)}  |  ${escapeHtml(l.recordedDate)||'—'}  |  Shift ${l.shift||'—'}  |  Supervisor: ${l.supervisor||'—'}  |  Downtime: ${(l.totalDowntime||0).toFixed(1)} hrs`, 14, y);
       doc.setFont(undefined,'normal');
       y += 4;
       const body = (l.stops && l.stops.length)
@@ -1243,26 +1209,14 @@ function exportRecords(type){
 }
 
 function escapeHtml(str){
-  if(!str) return '';
-  const d = document.createElement('div');
-  d.textContent = str;
-  return d.innerHTML;
+  if(str==null) return '';
+  return String(str).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-async function detectStorageMode(){
-  try{
-    await Store.list('log:', true);
-  }catch(e){ /* ignore, storageMode stays whatever Store resolved */ }
-  const badgeHost = document.querySelector('.brand-text');
-  if(storageMode === 'local' && badgeHost && !document.getElementById('storageModeBadge')){
-    const badge = document.createElement('p');
-    badge.id = 'storageModeBadge';
-    badge.style.cssText = 'margin:4px 0 0;font-size:10.5px;color:var(--danger);font-family:var(--font-mono);letter-spacing:.02em;';
-    badge.textContent = 'On this device';
-    badge.title = 'Logs are stored on this device only, not shared with other devices.';
-    badge.setAttribute('aria-label', 'Local storage: logs are stored on this device only');
-    badgeHost.appendChild(badge);
-  }
+function detectStorageMode(){
+  let badge=document.getElementById('storageModeBadge');
+  if(!badge){badge=document.createElement('p');badge.id='storageModeBadge';document.querySelector('.brand-text').appendChild(badge);}
+  badge.textContent=Store.role?(Store.role==='admin'?'Cloud · Admin':'Cloud · Operator'):(Store.configured?'Cloud · Sign in':'Cloud not configured');
 }
 
 document.getElementById('recordedDate').valueAsDate = new Date();
