@@ -221,7 +221,7 @@ function emptySheet(category){return {id:null,category,noteNo:'',date:localDate(
 let category='milling',view='entry',form=emptySheet(category),dirty=false,toastTimer,loadFailed=false;
 function readRecords(){try{const raw=localStorage.getItem(KEY);if(!raw)return [];const parsed=JSON.parse(raw);if(!Array.isArray(parsed)||parsed.some(s=>!s||!categories[s.category]||!Array.isArray(s.items)||typeof s.id!=='string'))throw Error('Invalid record store');return parsed}catch(e){loadFailed=true;return []}}
 const Cloud=window.HandoverCloud;
-let records=[],busy=false,loading=false,sessionGeneration=0;
+let records=[],busy=false,loading=false,sessionGeneration=0,cacheGeneration=0;
 function notify(text){$('toast').textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$('toast').hidden=true},3500)}
 function showError(e){notify(e?.message||'Cloud operation failed. Try again.')}
 function canAccess(cat){return Cloud.member?.role==='admin'||Cloud.member?.sections?.includes(cat)}
@@ -229,13 +229,13 @@ function admin(){return Cloud.member?.role==='admin'}
 function setBusy(value){busy=value;$('save').disabled=value;$('refreshHistory').disabled=value;$('logout').disabled=value;$('importLocal').disabled=value;$('workspace').inert=value}
 async function refreshRecords(){
   if(!Cloud.member||loading)return;
-  loading=true;const gen=sessionGeneration;
+  loading=true;const gen=sessionGeneration,version=cacheGeneration;
   $('refreshHistory').disabled=true;
-  try{const fresh=await Cloud.list();if(gen!==sessionGeneration||!Cloud.member)return;records=fresh;if(view==='history')renderHistory()}
+  try{const fresh=await Cloud.list();if(gen!==sessionGeneration||version!==cacheGeneration||!Cloud.member)return;records=fresh;if(view==='history')renderHistory()}
   catch(e){if(gen===sessionGeneration)showError(e)}
   finally{loading=false;$('refreshHistory').disabled=busy}
 }
-function updateRecordCache(saved){records=[saved,...records.filter(x=>x.id!==saved.id)]}
+function updateRecordCache(saved){cacheGeneration++;records=[saved,...records.filter(x=>x.id!==saved.id)]}
 function validId(value){return typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,39}$/.test(value)}
 function signed(sig){return !!sig&&!Array.isArray(sig)&&['staff','contractor'].includes(sig.type)&&validId(sig.id)&&typeof sig.signedAt==='string'&&Number.isFinite(Date.parse(sig.signedAt))}
 function legacySigned(sig){return Array.isArray(sig)&&sig.some(s=>Array.isArray(s)&&s.length>0)}
@@ -284,7 +284,7 @@ async function updateRecord(s,deleted){
 async function purgeRecord(s){
   if(!admin()||busy||!confirm('Permanently remove this handover from the active database? An audit copy is retained.'))return;
   setBusy(true);
-  try{await Cloud.purge(s);records=records.filter(x=>x.id!==s.id);renderHistory();notify('Removed from recycle bin.')}
+  try{await Cloud.purge(s);cacheGeneration++;records=records.filter(x=>x.id!==s.id);renderHistory();notify('Removed from recycle bin.')}
   catch(e){showError(e)}
   finally{setBusy(false)}
 }
@@ -350,7 +350,7 @@ $('loginForm').addEventListener('submit',async e=>{
 });
 $('logout').onclick=async()=>{
   if(busy||dirty&&!confirm('Sign out and discard unsaved changes?'))return;
-  sessionGeneration++;await Cloud.signOut().catch(()=>{});
+  sessionGeneration++;cacheGeneration++;await Cloud.signOut().catch(()=>{});
   records=[];form=emptySheet(category);dirty=false;renderForm();$('historyList').replaceChildren();$('printSheet').replaceChildren();
   $('search').value='';$('loginEmail').value='';$('loginPassword').value='';
   $('workspace').hidden=true;$('loginPanel').hidden=false;$('logout').hidden=true;$('cloudStatus').textContent='Sign in';
@@ -363,7 +363,7 @@ $('importLocal').onclick=async()=>{
   if(!old.length){notify('No saved handovers on this device.');return}
   if(!confirm('Import '+old.length+' device records, including their ID sign-offs? Existing cloud records will not be overwritten.'))return;
   setBusy(true);
-  try{const r=await Cloud.importLocal(old);notify(r.uploaded+' imported, '+r.skipped+' already present.');await refreshRecords()}
+  try{const r=await Cloud.importLocal(old);cacheGeneration++;notify(r.uploaded+' imported, '+r.skipped+' already present.');await refreshRecords()}
   catch(e){showError(e)}
   finally{setBusy(false)}
 };
