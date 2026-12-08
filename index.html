@@ -187,6 +187,84 @@
   }
   @media(max-width:350px){.period-strip div{font-size:10px}.subnav button{font-size:12px;padding-inline:8px}.nav button{font-size:13px;padding-inline:8px}}
   @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
+
+  /* Compact iOS-style grouped forms. Keep native inputs but prevent their
+     intrinsic WebKit minimum size from expanding grid/flex tracks. */
+  :root{
+    --ink:#1c1c1e;--ink-soft:#595960;--paper:#f2f2f7;--panel:#fff;
+    --line:#e5e5ea;--line-strong:#c7c7cc;--radius:16px;--shadow:none;
+    --orange:#007a45;--orange-dark:#005d35;
+  }
+  body{font-weight:400;line-height:1.4}
+  .app{max-width:920px;padding-bottom:max(40px,env(safe-area-inset-bottom))}
+  .topbar{padding:20px 0 18px;border:0;gap:16px}
+  .brand-mark{width:36px;height:36px;border-radius:10px}
+  .brand{gap:10px}
+  .brand-text h1{font-size:18px;font-weight:650;letter-spacing:-.025em}
+  .brand-text p{font-size:12px;font-weight:400;letter-spacing:0;margin-top:2px}
+  .nav,.subnav{background:#e5e5ea;border:0;border-radius:10px;padding:3px;gap:2px}
+  .nav button,.subnav button{font-size:14px;font-weight:500;min-height:40px;border-radius:8px;padding:8px 18px}
+  .nav button.active,.subnav button.active{color:var(--ink);font-weight:600;border-color:transparent;box-shadow:0 1px 4px #00000019}
+  .view-heading{margin:12px 0 20px}
+  .view-heading h2{font-size:32px;letter-spacing:-.035em;font-weight:700;margin:0}
+  .group-heading,h2.section-title{font-size:13px;font-weight:500;color:var(--ink-soft);margin:18px 0 8px;padding:0 14px;letter-spacing:0}
+  .panel,.stat-card,.log-card,.chart-card,.toolbar,.trash-card,.stop-row{border:0;box-shadow:none;border-radius:var(--radius)}
+  .shift-panel,.stop-row{padding:0 16px;overflow:hidden}
+  .shift-panel .grid2,.shift-panel .grid3,.stop-row .grid5{display:block;margin:0}
+  .shift-panel .field,.stop-row .grid5 .field{
+    display:grid;grid-template-columns:minmax(0, 1fr) minmax(0, 1.35fr);
+    align-items:center;gap:12px;min-width:0;margin:0!important;
+    padding:0;border-bottom:1px solid var(--line);min-height:48px
+  }
+  .shift-panel .grid2 .field:last-child,.stop-row .grid5 .field:last-child{border:0}
+  .shift-panel .field label,.stop-row .field label{font-size:15px;font-weight:400;color:var(--ink);margin:0;overflow-wrap:anywhere}
+  .shift-panel .field input,.shift-panel .field select,.stop-row .field input{
+    width:100%;min-width:0;max-width:100%;min-inline-size:0;max-inline-size:100%;
+    border:0;border-radius:6px;background:transparent;box-shadow:none;
+    font:400 16px/1.35 var(--font-sans);padding:10px 6px;min-height:46px;
+    text-align:right;text-align-last:right;color:var(--orange-dark);
+  }
+  .shift-panel .field input[type="text"],.stop-row .field input[type="text"]{text-align:right}
+  .shift-panel .field input:focus,.shift-panel .field select:focus,.stop-row .field input:focus{outline:2px solid var(--orange);outline-offset:-2px}
+  input[type="time"],input[type="date"]{
+    -webkit-appearance:none;appearance:none;display:block;width:100%;max-width:100%;
+    min-width:0;min-inline-size:0;max-inline-size:100%;box-sizing:border-box;
+    font-variant-numeric:tabular-nums;
+  }
+  input[type="time"]::-webkit-date-and-time-value,input[type="date"]::-webkit-date-and-time-value{min-width:0;min-height:1.35em;text-align:right}
+  input[type="time"]::-webkit-datetime-edit,input[type="date"]::-webkit-datetime-edit{min-width:0;padding:0}
+  input[type="time"]:not([value]){background:transparent}
+  .stop-row{margin-bottom:10px}
+  .stop-row-head{margin:0;min-height:48px;border-bottom:1px solid var(--line);font-size:14px;font-weight:600}
+  .remove-btn{background:transparent;color:var(--danger);font-size:22px;width:44px;height:44px}
+  .stop-row .grid5 .field:nth-child(3) input{color:var(--ink-soft);font-weight:500}
+  .add-row-btn{display:flex;align-items:center;justify-content:flex-start;gap:10px;min-height:48px;border:0;background:var(--panel);border-radius:var(--radius);padding:10px 16px;font-weight:500;font-size:16px}
+  .plus-symbol{display:grid;place-items:center;background:var(--orange);color:#fff;border-radius:50%;height:22px;width:22px;line-height:1;font-size:19px}
+  .save-panel{margin-top:18px;padding:14px 16px;gap:16px;background:var(--panel)}
+  .save-panel>div{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+  .total-label{font-size:14px;font-weight:400;margin:0;width:100%}
+  #totalDowntimeDisplay{font-size:28px;letter-spacing:-.035em;font-weight:650}
+  .total-unit{font-size:14px;color:var(--ink-soft)}
+  .btn-primary{font-weight:600;border-radius:12px}
+  #storageModeBadge{background:transparent!important;color:var(--ink-soft)!important;padding:0!important;margin-top:2px!important;font-size:11px!important}
+  .hint{font-size:13px}
+  @media(max-width:780px){
+    .topbar{padding:18px 0 8px;gap:12px}
+    .view-heading{margin:12px 0 16px}
+  }
+  @media(max-width:540px){
+    .app{padding-inline:16px}
+    .view-heading h2{font-size:30px}
+    .shift-panel,.stop-row{padding:0 14px}
+    .shift-panel .field,.stop-row .grid5 .field{grid-template-columns:minmax(0, 1fr) minmax(0,1.25fr);gap:8px}
+    .save-panel{flex-wrap:nowrap;align-items:center}
+    .save-panel .btn-primary{width:auto;flex:1 1 140px;max-width:220px}
+  }
+  @media(max-width:350px){
+    .shift-panel .field,.stop-row .grid5 .field{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px}
+    .shift-panel .field label,.stop-row .field label{font-size:14px}
+  }
+
 </style>
 </head>
 <body>
@@ -194,34 +272,29 @@
 
   <div class="topbar">
     <div class="brand">
-      <div class="brand-mark">GH</div>
+      <div class="brand-mark" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18M5 20V9h4v11M10 20V4h4v16M15 20v-8h4v8"/></svg></div>
       <div class="brand-text">
-        <h1>Milling department daily log</h1>
-        <p>GHACEM Limited · Tema</p>
+        <h1>Mill Log</h1>
+        <p>GHACEM · Tema</p>
       </div>
     </div>
     <nav class="nav" aria-label="Main navigation">
-      <button id="navEntry" class="active" aria-pressed="true" onclick="switchView('entry')">New log entry</button>
-      <button id="navAdmin" aria-pressed="false" onclick="switchView('admin')">Admin view</button>
+      <button id="navEntry" class="active" aria-pressed="true" onclick="switchView('entry')">Entry</button>
+      <button id="navAdmin" aria-pressed="false" onclick="switchView('admin')">History</button>
     </nav>
   </div>
 
-  <div class="period-strip">
-    <div class="p-night">22:00 – 06:00</div>
-    <div class="p-morn">06:00 – 14:00</div>
-    <div class="p-aft">14:00 – 22:00</div>
-  </div>
 
   <!-- ============ ENTRY VIEW ============ -->
   <main id="entryView">
-    <div class="view-heading"><h2>New log entry</h2><p>Record shift details and mill stoppages for the daily milling report.</p></div>
-    <div class="panel">
-      <h3 class="panel-title">Shift details</h3>
+    <div class="view-heading"><h2>New log</h2></div>
+    <h3 class="group-heading">Shift details</h3>
+    <div class="panel shift-panel">
       <div class="grid3">
         <div class="field">
-          <label for="millNo">Mill number (required)</label>
+          <label for="millNo">Mill</label>
           <select id="millNo" aria-required="true">
-            <option value="">Select mill</option>
+            <option value="">Select</option>
             <option value="Mill 1">Mill 1</option>
             <option value="Mill 2">Mill 2</option>
             <option value="Mill 3">Mill 3</option>
@@ -240,7 +313,7 @@
         <div class="field">
           <label for="shift">Shift</label>
           <select id="shift">
-            <option value="">Select shift</option>
+            <option value="">Select</option>
             <option value="Morning Shift">Morning Shift</option>
             <option value="Afternoon Shift">Afternoon Shift</option>
             <option value="Evening Shift">Evening Shift</option>
@@ -249,35 +322,34 @@
       </div>
       <div class="grid2">
         <div class="field">
-          <label for="recordedDate">Recorded date (required)</label>
+          <label for="recordedDate">Date</label>
           <input id="recordedDate" type="date" aria-required="true">
         </div>
         <div class="field">
-          <label for="supervisor">Supervisor signature (name)</label>
+          <label for="supervisor">Supervisor</label>
           <input id="supervisor" type="text" placeholder="Full name">
         </div>
       </div>
     </div>
 
     <h2 class="section-title">Stoppages</h2>
-    <div class="hint">Log every stop during this shift. Total downtime is calculated automatically.</div>
 
     <div id="stopRows"></div>
-    <button class="add-row-btn" onclick="addStopRow()">+ Add stoppage</button>
+    <button class="add-row-btn" onclick="addStopRow()"><span aria-hidden="true" class="plus-symbol">+</span> Add stoppage</button>
 
     <div class="panel save-panel">
       <div>
-        <span class="total-label">Total downtime (hrs)</span>
-        <div id="totalDowntimeDisplay" role="status" aria-label="Total downtime in hours">0.0</div>
+        <span class="total-label">Downtime</span>
+        <div id="totalDowntimeDisplay" role="status" aria-label="Total downtime in hours">0.0</div><span class="total-unit" aria-hidden="true">hrs</span>
       </div>
-      <button class="btn-primary" onclick="submitLog()">Save log entry</button>
+      <button class="btn-primary" onclick="submitLog()">Save log</button>
     </div>
 
   </main>
 
   <!-- ============ ADMIN VIEW ============ -->
   <main id="adminView" style="display:none;">
-    <div class="view-heading"><h2>Administration</h2><p>Monitor downtime, review submitted logs and export reports.</p></div>
+    <div class="view-heading"><h2>History</h2></div>
 
     <div id="adminLock" class="panel" style="max-width:380px;margin:40px auto;text-align:center;">
       <div style="font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-soft);margin-bottom:10px;font-weight:600;">Admin access</div>
@@ -496,24 +568,24 @@ function addStopRow(prefill){
     <div class="stop-row-head"><span>Stoppage</span><button class="remove-btn" onclick="removeStopRow('${id}')" aria-label="Remove stoppage">×</button></div>
     <div class="grid5">
       <div class="field" style="margin-bottom:0;">
-        <label for="${id}-timeStopped">Time stopped</label>
+        <label for="${id}-timeStopped">Stopped</label>
         <input type="time" id="${id}-timeStopped" class="f-timeStopped" value="${prefill?.timeStopped||''}">
       </div>
       <div class="field" style="margin-bottom:0;">
-        <label for="${id}-timeStarted">Time started</label>
+        <label for="${id}-timeStarted">Started</label>
         <input type="time" id="${id}-timeStarted" class="f-timeStarted" value="${prefill?.timeStarted||''}" oninput="recalcTotal()">
       </div>
       <div class="field" style="margin-bottom:0;">
-        <label for="${id}-dtime">Downtime (hrs)</label>
+        <label for="${id}-dtime">Duration (h)</label>
         <input type="text" id="${id}-dtime" class="f-dtime" readonly value="0.0">
       </div>
       <div class="field" style="margin-bottom:0;">
-        <label for="${id}-reason">Reason for stop</label>
-        <input type="text" id="${id}-reason" class="f-reason" placeholder="e.g. Belt slip" value="${prefill?.reason||''}">
+        <label for="${id}-reason">Reason</label>
+        <input type="text" id="${id}-reason" class="f-reason" placeholder="Add reason" value="${prefill?.reason||''}">
       </div>
       <div class="field" style="margin-bottom:0;">
-        <label for="${id}-action">Action taken</label>
-        <input type="text" id="${id}-action" class="f-action" placeholder="e.g. Realigned belt" value="${prefill?.action||''}">
+        <label for="${id}-action">Action</label>
+        <input type="text" id="${id}-action" class="f-action" placeholder="Add action" value="${prefill?.action||''}">
       </div>
     </div>
   `;
@@ -565,7 +637,8 @@ async function submitLog(){
   const supervisor = document.getElementById('supervisor').value.trim();
 
   if(!mill || !recordedDate){
-    showToast('Enter mill no. and recorded date before saving.');
+    showToast('Choose a mill and date.');
+    document.getElementById(!mill ? 'millNo' : 'recordedDate').focus();
     return;
   }
 
@@ -1185,7 +1258,9 @@ async function detectStorageMode(){
     const badge = document.createElement('p');
     badge.id = 'storageModeBadge';
     badge.style.cssText = 'margin:4px 0 0;font-size:10.5px;color:var(--danger);font-family:var(--font-mono);letter-spacing:.02em;';
-    badge.textContent = '● Local device storage only — not shared across users';
+    badge.textContent = 'On this device';
+    badge.title = 'Logs are stored on this device only, not shared with other devices.';
+    badge.setAttribute('aria-label', 'Local storage: logs are stored on this device only');
     badgeHost.appendChild(badge);
   }
 }
