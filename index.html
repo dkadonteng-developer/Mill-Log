@@ -127,14 +127,27 @@ dialog .sign-btn{font-size:14px}
  #printSheet .verification{margin-top:18px;display:flex;gap:12px;align-items:center;break-inside:avoid}
  #printSheet .verification svg{width:150px;height:60px}
 }
+.device button{display:block;margin-left:auto;font-size:12px;min-height:28px;padding:0}
+#loginPanel{max-width:460px;margin:auto}
+#loginError{color:var(--danger);padding:0 4px 12px}
+.segment button:only-child{grid-column:1/-1}
 </style>
 </head>
 <body>
 <div class="shell">
 <header class="top">
 <div class="brand"><span class="mark" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h8M8 4v3h8V4M6 5H4v16h16V5h-2M8 12h8M8 16h5"/></svg></span><div><div class="brand-name">GHACEM</div><div class="brand-sub">Equipment handover</div></div></div>
-<div class="device" title="Saved handovers are available only in this browser.">On this device</div>
+<div class="device"><span id="cloudStatus">Sign in</span><button id="logout" hidden>Sign out</button></div>
 </header>
+<section id="loginPanel">
+<h1>Sign in</h1>
+<div class="group"><form id="loginForm">
+<div class="row"><label for="loginEmail">Email</label><input id="loginEmail" type="email" autocomplete="username" required></div>
+<div class="row"><label for="loginPassword">Password</label><input id="loginPassword" type="password" autocomplete="current-password" required></div>
+<div class="actions"><button type="submit" class="primary" id="loginButton">Sign in</button></div>
+<p id="loginError" role="alert" class="muted" hidden></p>
+</form></div></section>
+<div id="workspace" hidden>
 <nav class="segment" aria-label="Plant section"><button type="button" id="millTab" aria-pressed="true">Milling</button><button type="button" id="packingTab" aria-pressed="false">Packing Plant</button></nav>
 <nav class="viewnav" aria-label="Main navigation">
 <button id="entryTab" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg> Handover</button>
@@ -166,12 +179,12 @@ dialog .sign-btn{font-size:14px}
 <div class="actions"><button type="button" class="secondary" id="newSheet" hidden>New</button><button type="button" class="primary" id="save">Save handover</button></div>
 </main>
 <main id="history" hidden>
-<div class="history-top"><h1>History</h1><button id="historyNew">+ New</button></div>
+<div class="history-top"><h1>History</h1><button id="refreshHistory">Refresh</button><button id="historyNew">+ New</button></div>
 <div class="history-controls"><input type="search" id="search" placeholder="Search equipment, date or note" aria-label="Search handovers"><select id="statusFilter" aria-label="Filter handovers"><option value="all">All handovers</option><option value="open">In progress</option><option value="complete">Complete</option><option value="trash">Recycle bin</option></select></div>
 <div id="historyList"></div>
-<div class="export-bar"><button class="secondary" id="exportCsv">Export CSV</button><button class="secondary" id="exportBackup">Back up records</button></div>
+<div class="export-bar"><button class="secondary" id="exportCsv">Export CSV</button><button class="secondary" id="exportBackup">Back up records</button><button class="secondary" id="importLocal" hidden>Import device records</button></div>
 </main>
-
+</div>
 </div>
 <dialog id="signDialog" aria-labelledby="signTitle">
 <h2 id="signTitle">Sign off</h2>
@@ -189,6 +202,9 @@ dialog .sign-btn{font-size:14px}
 </dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <div id="printSheet" aria-hidden="true"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="handover-config.js"></script>
+<script src="handover-cloud.js"></script>
 <script>
 'use strict';
 const KEY='ghacemEquipmentHandover:v1';
@@ -204,9 +220,22 @@ function emptyItem(){return {id:uid(),equipment:'',reportedTo:'',stopTime:'',rep
 function emptySheet(category){return {id:null,category,noteNo:'',date:localDate(),shift:'',items:[emptyItem()],verifier:'',verificationSignature:null}}
 let category='milling',view='entry',form=emptySheet(category),dirty=false,toastTimer,loadFailed=false;
 function readRecords(){try{const raw=localStorage.getItem(KEY);if(!raw)return [];const parsed=JSON.parse(raw);if(!Array.isArray(parsed)||parsed.some(s=>!s||!categories[s.category]||!Array.isArray(s.items)||typeof s.id!=='string'))throw Error('Invalid record store');return parsed}catch(e){loadFailed=true;return []}}
-let records=readRecords();
+const Cloud=window.HandoverCloud;
+let records=[],busy=false,loading=false,sessionGeneration=0;
 function notify(text){$('toast').textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$('toast').hidden=true},3500)}
-function persist(next){if(loadFailed){notify('Existing records could not be read. Storage has not been changed.');return false}try{localStorage.setItem(KEY,JSON.stringify(next));records=next;return true}catch(e){notify('Could not save on this device. Back up records and free storage.');return false}}
+function showError(e){notify(e?.message||'Cloud operation failed. Try again.')}
+function canAccess(cat){return Cloud.member?.role==='admin'||Cloud.member?.sections?.includes(cat)}
+function admin(){return Cloud.member?.role==='admin'}
+function setBusy(value){busy=value;$('save').disabled=value;$('refreshHistory').disabled=value;$('logout').disabled=value;$('importLocal').disabled=value;$('workspace').inert=value}
+async function refreshRecords(){
+  if(!Cloud.member||loading)return;
+  loading=true;const gen=sessionGeneration;
+  $('refreshHistory').disabled=true;
+  try{const fresh=await Cloud.list();if(gen!==sessionGeneration||!Cloud.member)return;records=fresh;if(view==='history')renderHistory()}
+  catch(e){if(gen===sessionGeneration)showError(e)}
+  finally{loading=false;$('refreshHistory').disabled=busy}
+}
+function updateRecordCache(saved){records=[saved,...records.filter(x=>x.id!==saved.id)]}
 function validId(value){return typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,39}$/.test(value)}
 function signed(sig){return !!sig&&!Array.isArray(sig)&&['staff','contractor'].includes(sig.type)&&validId(sig.id)&&typeof sig.signedAt==='string'&&Number.isFinite(Date.parse(sig.signedAt))}
 function legacySigned(sig){return Array.isArray(sig)&&sig.some(s=>Array.isArray(s)&&s.length>0)}
@@ -217,9 +246,9 @@ function isComplete(s){return s.items.length>0&&s.items.every(i=>i.equipment.tri
 function signText(sig){return signed(sig)?'Signed ✓':legacySigned(sig)?'Re-sign':'Sign'}
 function syncVerify(){ $('verifySign').textContent=signText(form.verificationSignature);$('verifySign').classList.toggle('signed',signed(form.verificationSignature)) }
 function markChanged(clearVerify=true){dirty=true;if(clearVerify&&(signed(form.verificationSignature)||legacySigned(form.verificationSignature))){form.verificationSignature=null;syncVerify();notify('Sheet changed. Verify again before finalizing.')} }
-function setCategory(next){if(next===category)return;if(dirty&&!confirm('Switch section and discard unsaved changes?'))return;category=next;form=emptySheet(category);dirty=false;renderForm();updateNav();if(view==='history')renderHistory()}
+function setCategory(next){if(!canAccess(next)||next===category)return;if(dirty&&!confirm('Switch section and discard unsaved changes?'))return;category=next;form=emptySheet(category);dirty=false;renderForm();updateNav();if(view==='history')renderHistory()}
 function updateNav(){ $('millTab').setAttribute('aria-pressed',String(category==='milling'));$('packingTab').setAttribute('aria-pressed',String(category==='packing'));$('entryTab').setAttribute('aria-pressed',String(view==='entry'));$('historyTab').setAttribute('aria-pressed',String(view==='history'));$('entry').hidden=view!=='entry';$('history').hidden=view!=='history'}
-function switchView(next){view=next;updateNav();if(view==='history')renderHistory();window.scrollTo(0,0)}
+function switchView(next){view=next;updateNav();if(view==='history'){renderHistory();refreshRecords()}window.scrollTo(0,0)}
 function newForm(){if(dirty&&!confirm('Discard unsaved changes?'))return;form=emptySheet(category);dirty=false;renderForm();switchView('entry')}
 function updateSummary(card,item,index){card.querySelector('.item-number').textContent=String(index+1);card.querySelector('.item-title').textContent=item.equipment.trim()||'Equipment '+(index+1);card.querySelector('.item-status').textContent=item.startupTime?'Started':'Pending'}
 function itemField(item,key,label,card,index,stacked=false){const row=el('div','row'+(stacked?' stacked':''));const id='f-'+item.id+'-'+key;const lab=el('label','',label);lab.htmlFor=id;const input=el(stacked?'textarea':'input');input.id=id;input.value=item[key]||'';if(!stacked){input.type=key.endsWith('Time')?'time':'text';if(input.type==='text'){input.placeholder='Enter name';input.maxLength=120}}else{input.placeholder='Enter equipment name';input.rows=2;input.maxLength=500}if(key==='equipment')input.required=true;input.addEventListener('input',()=>{if(item[key]===input.value)return;item[key]=input.value;if(key==='maintenanceName'||key==='productionName'){const sigKey=key.replace('Name','Signature');if(signed(item[sigKey])||legacySigned(item[sigKey])){item[sigKey]=null;card.querySelector('[data-sign="'+sigKey+'"]').textContent='Sign'}}else{clearItemSignatures(item,card)}markChanged();updateSummary(card,item,index)});row.append(lab,input);return row}
@@ -232,17 +261,40 @@ $('verifySign').onclick=()=>{if(!form.verifier.trim()){notify('Enter the verifyi
 $('millTab').onclick=()=>setCategory('milling');$('packingTab').onclick=()=>setCategory('packing');
 $('entryTab').onclick=()=>switchView('entry');$('historyTab').onclick=()=>switchView('history');$('newSheet').onclick=newForm;$('historyNew').onclick=newForm;
 function validate(){for(const k of ['date','shift'])if(!String(form[k]).trim()){notify(k==='date'?'Choose a date.':'Enter the shift.');$(k).focus();return false}for(const item of form.items){if(!item.equipment.trim()){notify('Enter the equipment name.');const input=document.getElementById('f-'+item.id+'-equipment');input.closest('details').open=true;input.focus();return false}for(const role of ['maintenance','production'])if(signed(item[role+'Signature'])&&!item[role+'Name'].trim()){notify('Enter the representative’s name.');const input=document.getElementById('f-'+item.id+'-'+role+'Name');input.closest('details').open=true;input.focus();return false}}return true}
-$('save').onclick=()=>{if(!validate())return;const now=new Date().toISOString();const saved=clone(form);saved.id=saved.id||uid();saved.createdAt=saved.createdAt||now;saved.updatedAt=now;const next=[saved,...records.filter(x=>x.id!==saved.id)];if(!persist(next))return;form=emptySheet(category);dirty=false;renderForm();switchView('history');notify('Handover saved on this device.')};
+$('save').onclick=async()=>{
+  if(busy||!Cloud.member||!canAccess(category)||!validate())return;
+  setBusy(true);$('save').textContent='Saving…';
+  try{
+    const saved=clone(form);saved.id=saved.id||uid();
+    const stored=await Cloud.save(saved);
+    updateRecordCache(stored);
+    form=emptySheet(category);dirty=false;renderForm();switchView('history');notify('Handover saved to cloud.');
+  }catch(e){showError(e)}
+  finally{setBusy(false);$('save').textContent='Save handover'}
+};
 function filterRecords(){const q=$('search').value.trim().toLowerCase(),status=$('statusFilter').value;return records.filter(s=>s.category===category&&(status==='trash'?!!s.deletedAt:!s.deletedAt)&&(status!=='complete'||isComplete(s))&&(status!=='open'||!isComplete(s))&&(!q||[s.noteNo,s.date,s.shift,s.verifier,...s.items.flatMap(i=>[i.equipment,i.reportedTo,i.maintenanceName,i.productionName])].join(' ').toLowerCase().includes(q))).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.updatedAt||'').localeCompare(a.updatedAt||''))}
 function openRecord(s){if(dirty&&!confirm('Discard unsaved changes and open this handover?'))return;form=clone(s);category=s.category;dirty=false;renderForm();switchView('entry')}
-function updateRecord(id,change){const next=records.map(s=>s.id===id?{...s,...change}:s);if(!persist(next))return false;renderHistory();return true}
-function renderHistory(){const list=$('historyList');list.replaceChildren();const filtered=filterRecords();if(loadFailed){list.append(el('div','empty','Stored records could not be read. Do not clear browser data.'));return}if(!filtered.length){list.append(el('div','empty',$('statusFilter').value==='trash'?'Recycle bin is empty.':'No handovers found.'));return}for(const s of filtered){const card=el('article','history-card');const top=el('div','line');const heading=el('h3','',s.noteNo?'Note '+s.noteNo:s.items[0]?.equipment||'Handover');const state=s.deletedAt?'Deleted':isComplete(s)?'Complete':'In progress';top.append(heading,el('span','pill'+(state==='Complete'?' complete':''),state));card.append(top,el('p','',s.date+' · '+s.shift+' · '+s.items.length+' equipment'),el('p','',s.items.map(i=>i.equipment).join(' · ')));const actions=el('div','card-actions');if(s.deletedAt){actions.append(button('Restore',()=>{if(updateRecord(s.id,{deletedAt:null}))notify('Restored.')}),button('Delete permanently',()=>{if(confirm('Permanently delete this handover?')){if(persist(records.filter(x=>x.id!==s.id)))renderHistory()}},'danger'))}else{actions.append(button('Open / edit',()=>openRecord(s)),button('Print / PDF',()=>printRecord(s)),button('Move to bin',()=>{if(confirm('Move this handover to the recycle bin?'))updateRecord(s.id,{deletedAt:new Date().toISOString()})},'danger'))}card.append(actions);list.append(card)}}
+async function updateRecord(s,deleted){
+  if(!admin()||busy)return;
+  setBusy(true);
+  try{const saved=await Cloud.move(s,deleted);updateRecordCache(saved);renderHistory();notify(deleted?'Moved to recycle bin.':'Restored.')}
+  catch(e){showError(e)}
+  finally{setBusy(false)}
+}
+async function purgeRecord(s){
+  if(!admin()||busy||!confirm('Permanently remove this handover from the active database? An audit copy is retained.'))return;
+  setBusy(true);
+  try{await Cloud.purge(s);records=records.filter(x=>x.id!==s.id);renderHistory();notify('Removed from recycle bin.')}
+  catch(e){showError(e)}
+  finally{setBusy(false)}
+}
+function renderHistory(){const list=$('historyList');list.replaceChildren();const filtered=filterRecords();if(!filtered.length){list.append(el('div','empty',$('statusFilter').value==='trash'?'Recycle bin is empty.':'No handovers found.'));return}for(const s of filtered){const card=el('article','history-card');const top=el('div','line');const heading=el('h3','',s.noteNo?'Note '+s.noteNo:s.items[0]?.equipment||'Handover');const state=s.deletedAt?'Deleted':isComplete(s)?'Complete':'In progress';top.append(heading,el('span','pill'+(state==='Complete'?' complete':''),state));card.append(top,el('p','',s.date+' · '+s.shift+' · '+s.items.length+' equipment'),el('p','',s.items.map(i=>i.equipment).join(' · ')));const actions=el('div','card-actions');if(s.deletedAt){if(admin())actions.append(button('Restore',()=>updateRecord(s,false)),button('Delete permanently',()=>purgeRecord(s),'danger'))}else{actions.append(button('Open / edit',()=>openRecord(s)),button('Print / PDF',()=>printRecord(s)));if(admin())actions.append(button('Move to bin',()=>{if(confirm('Move this handover to the recycle bin?'))updateRecord(s,true)},'danger'))}card.append(actions);list.append(card)}}
 $('search').oninput=renderHistory;$('statusFilter').onchange=renderHistory;
 function download(name,content,type){const u=URL.createObjectURL(new Blob([content],{type}));const a=el('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500)}
-$('exportBackup').onclick=()=>{if(!confirm('This backup contains full staff and contractor IDs. Store it securely. Continue?'))return;download('equipment-handover-backup-'+localDate()+'.json',JSON.stringify({version:1,exportedAt:new Date().toISOString(),records},null,2),'application/json')};
+$('exportBackup').onclick=()=>{if(!admin())return;if(!confirm('This backup contains full staff and contractor IDs. Store it securely. Continue?'))return;download('equipment-handover-backup-'+localDate()+'.json',JSON.stringify({version:1,exportedAt:new Date().toISOString(),records},null,2),'application/json')};
 function csvCell(v){let s=String(v??'');if(/^[\s]*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}
-$('exportCsv').onclick=()=>{const data=filterRecords();if(!data.length){notify('No records to export.');return}const full=confirm('Include full staff and contractor IDs in this export? Choose Cancel for masked IDs.');const cols=['Section','Note no.','Date','Shift','Stop time','Equipment name','Reported to','Report time','Handover time','Start-up time','Maintenance representative','Maintenance ID sign-off','Production representative','Production ID sign-off','Verified by','Verification ID sign-off','Status'];const rows=[cols];for(const s of data)for(const i of s.items)rows.push([categories[s.category],s.noteNo,s.date,s.shift,i.stopTime,i.equipment,i.reportedTo,i.reportTime,i.handoverTime,i.startupTime,i.maintenanceName,signatureText(i.maintenanceSignature,full),i.productionName,signatureText(i.productionSignature,full),s.verifier,signatureText(s.verificationSignature,full),s.deletedAt?'Deleted':isComplete(s)?'Complete':'In progress']);download('handover-'+category+'-'+localDate()+'.csv','\uFEFF'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8')};
-function printRecord(s){const full=confirm('Include full staff and contractor IDs on the printed sheet? Choose Cancel for masked IDs.');const host=$('printSheet');host.replaceChildren();host.append(el('div','','GHACEM · Heidelberg Materials'),el('h1','','Equipment handover note — '+(s.category==='milling'?'Mill section':'Packing section')));const meta=el('div','print-meta');meta.append(el('span','','Date: '+s.date),el('span','','Shift: '+s.shift),el('span','','No.: '+(s.noteNo||'—')));host.append(meta);const table=el('table');const head=el('thead');const r1=el('tr');for(const label of ['Stop time','Equipment name','Reported to','Report time','Handover time','Start-up time']){const th=el('th','',label);th.rowSpan=2;r1.append(th)}for(const label of ['Maintenance rep.','Production rep.']){const th=el('th','',label);th.colSpan=2;r1.append(th)}const r2=el('tr');for(const label of ['Name','ID sign-off','Name','ID sign-off'])r2.append(el('th','',label));head.append(r1,r2);table.append(head);const body=el('tbody');for(const i of s.items){const tr=el('tr');for(const k of ['stopTime','equipment','reportedTo','reportTime','handoverTime','startupTime','maintenanceName','maintenanceSignature','productionName','productionSignature']){const td=el('td');if(k.endsWith('Signature')){td.textContent=signatureText(i[k],full)}else td.textContent=i[k]||'';tr.append(td)}body.append(tr)}table.append(body);host.append(table);const verify=el('div','verification');verify.append(el('span','','Verification by production rep.: '+(s.verifier||'')));if(signed(s.verificationSignature)||legacySigned(s.verificationSignature))verify.append(el('span','',signatureText(s.verificationSignature,full)));host.append(verify);window.print()}
+$('exportCsv').onclick=()=>{const data=filterRecords();if(!data.length){notify('No records to export.');return}const full=admin()&&confirm('Include full staff and contractor IDs in this export? Choose Cancel for masked IDs.');const cols=['Section','Note no.','Date','Shift','Stop time','Equipment name','Reported to','Report time','Handover time','Start-up time','Maintenance representative','Maintenance ID sign-off','Production representative','Production ID sign-off','Verified by','Verification ID sign-off','Status'];const rows=[cols];for(const s of data)for(const i of s.items)rows.push([categories[s.category],s.noteNo,s.date,s.shift,i.stopTime,i.equipment,i.reportedTo,i.reportTime,i.handoverTime,i.startupTime,i.maintenanceName,signatureText(i.maintenanceSignature,full),i.productionName,signatureText(i.productionSignature,full),s.verifier,signatureText(s.verificationSignature,full),s.deletedAt?'Deleted':isComplete(s)?'Complete':'In progress']);download('handover-'+category+'-'+localDate()+'.csv','\uFEFF'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8')};
+function printRecord(s){const full=admin()&&confirm('Include full staff and contractor IDs on the printed sheet? Choose Cancel for masked IDs.');const host=$('printSheet');host.replaceChildren();host.append(el('div','','GHACEM · Heidelberg Materials'),el('h1','','Equipment handover note — '+(s.category==='milling'?'Mill section':'Packing section')));const meta=el('div','print-meta');meta.append(el('span','','Date: '+s.date),el('span','','Shift: '+s.shift),el('span','','No.: '+(s.noteNo||'—')));host.append(meta);const table=el('table');const head=el('thead');const r1=el('tr');for(const label of ['Stop time','Equipment name','Reported to','Report time','Handover time','Start-up time']){const th=el('th','',label);th.rowSpan=2;r1.append(th)}for(const label of ['Maintenance rep.','Production rep.']){const th=el('th','',label);th.colSpan=2;r1.append(th)}const r2=el('tr');for(const label of ['Name','ID sign-off','Name','ID sign-off'])r2.append(el('th','',label));head.append(r1,r2);table.append(head);const body=el('tbody');for(const i of s.items){const tr=el('tr');for(const k of ['stopTime','equipment','reportedTo','reportTime','handoverTime','startupTime','maintenanceName','maintenanceSignature','productionName','productionSignature']){const td=el('td');if(k.endsWith('Signature')){td.textContent=signatureText(i[k],full)}else td.textContent=i[k]||'';tr.append(td)}body.append(tr)}table.append(body);host.append(table);const verify=el('div','verification');verify.append(el('span','','Verification by production rep.: '+(s.verifier||'')));if(signed(s.verificationSignature)||legacySigned(s.verificationSignature))verify.append(el('span','',signatureText(s.verificationSignature,full)));host.append(verify);window.print()}
 let signatureCallback=null;
 const dialog=$('signDialog');
 function openSignature(label,name,existing,done){
@@ -280,7 +332,44 @@ $('clearSign').onclick=()=>{
 $('cancelSign').onclick=()=>dialog.close();
 dialog.addEventListener('close',()=>{signatureCallback=null;$('signId').value='';$('signConfirm').checked=false;$('signError').hidden=true});
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-renderForm();updateNav();if(loadFailed)notify('Device records could not be loaded.');
+$('loginForm').addEventListener('submit',async e=>{
+  e.preventDefault();const btn=$('loginButton');if(btn.disabled)return;
+  btn.disabled=true;$('loginError').hidden=true;
+  try{
+    const member=await Cloud.signIn($('loginEmail').value.trim(),$('loginPassword').value);
+    sessionGeneration++;
+    $('loginPassword').value='';$('loginPanel').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
+    $('cloudStatus').textContent='Cloud · '+(admin()?'Admin':'Staff');
+    $('millTab').hidden=!canAccess('milling');$('packingTab').hidden=!canAccess('packing');
+    $('exportBackup').hidden=!admin();$('importLocal').hidden=!admin();
+    $('statusFilter').querySelector('[value="trash"]').hidden=!admin();$('statusFilter').value='all';
+    category=canAccess('milling')?'milling':'packing';form=emptySheet(category);dirty=false;
+    renderForm();switchView('entry');await refreshRecords();
+  }catch(e){$('loginError').textContent=e.message||'Could not sign in.';$('loginError').hidden=false}
+  finally{btn.disabled=false;$('loginPassword').value=''}
+});
+$('logout').onclick=async()=>{
+  if(busy||dirty&&!confirm('Sign out and discard unsaved changes?'))return;
+  sessionGeneration++;await Cloud.signOut().catch(()=>{});
+  records=[];form=emptySheet(category);dirty=false;renderForm();$('historyList').replaceChildren();$('printSheet').replaceChildren();
+  $('search').value='';$('loginEmail').value='';$('loginPassword').value='';
+  $('workspace').hidden=true;$('loginPanel').hidden=false;$('logout').hidden=true;$('cloudStatus').textContent='Sign in';
+};
+$('refreshHistory').onclick=refreshRecords;
+$('importLocal').onclick=async()=>{
+  if(!admin()||busy)return;
+  loadFailed=false;const old=readRecords();
+  if(loadFailed){notify('Could not read local records. Nothing was changed.');return}
+  if(!old.length){notify('No saved handovers on this device.');return}
+  if(!confirm('Import '+old.length+' device records, including their ID sign-offs? Existing cloud records will not be overwritten.'))return;
+  setBusy(true);
+  try{const r=await Cloud.importLocal(old);notify(r.uploaded+' imported, '+r.skipped+' already present.');await refreshRecords()}
+  catch(e){showError(e)}
+  finally{setBusy(false)}
+};
+renderForm();updateNav();
+if(!Cloud?.configured){$('loginError').textContent='Cloud storage is not configured.';$('loginError').hidden=false;$('loginButton').disabled=true;}
+
 </script>
 </body>
 </html>
