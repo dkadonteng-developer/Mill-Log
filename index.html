@@ -94,7 +94,16 @@ details[open] .chevron{transform:rotate(225deg);margin-top:5px}
 dialog{border:0;border-radius:20px;padding:20px;width:min(440px,calc(100% - 24px));max-height:90dvh;background:var(--surface);color:var(--text);box-shadow:0 12px 44px #0003}
 dialog::backdrop{background:#0006}
 dialog h2{font-size:20px;color:var(--text);font-weight:650;margin:0 0 12px;padding:0}
-dialog canvas{display:block;width:100%;height:180px;border-radius:12px;background:#fafafa;border:1px solid #d7d7dd;touch-action:none}
+dialog .sign-fields{background:#f2f2f7;border-radius:12px;padding:0 12px;margin:14px 0}
+dialog .sign-fields label{display:block;font-size:13px;color:var(--muted);padding-top:10px}
+dialog .sign-fields input,dialog .sign-fields select{display:block;width:100%;min-height:44px;background:transparent;border:0;padding:8px 0;color:var(--text);font-size:16px}
+dialog .sign-fields .id-field{border-top:1px solid #dcdce1}
+dialog .sign-error{color:var(--danger);font-size:13px;margin:8px 0}
+dialog .sign-attestation{font-size:13px;line-height:1.4;color:var(--muted);margin:10px 0}
+dialog .sign-attestation input{accent-color:var(--accent);width:18px;height:18px;flex:none}
+dialog .sign-attestation label{display:flex;align-items:center;gap:9px;min-height:44px}
+dialog .sign-existing{font-size:13px;color:var(--muted);overflow-wrap:anywhere;margin:0 0 12px}
+dialog .sign-btn{font-size:14px}
 .dialog-actions{display:flex;gap:10px;align-items:center;margin-top:12px}
 .dialog-actions .primary{min-height:44px}
 .dialog-actions .danger{margin-right:auto}
@@ -162,9 +171,22 @@ dialog canvas{display:block;width:100%;height:180px;border-radius:12px;backgroun
 <div id="historyList"></div>
 <div class="export-bar"><button class="secondary" id="exportCsv">Export CSV</button><button class="secondary" id="exportBackup">Back up records</button></div>
 </main>
-<footer class="footer"><a href="daily-log.html">Previous milling daily log</a></footer>
+
 </div>
-<dialog id="signDialog" aria-labelledby="signTitle"><h2 id="signTitle">Signature</h2><canvas id="pad" aria-label="Draw your signature"></canvas><p class="muted">Sign with your finger or pointer.</p><div class="dialog-actions"><button id="clearSign" class="danger">Clear</button><button id="cancelSign" class="secondary">Cancel</button><button id="applySign" class="primary">Done</button></div></dialog>
+<dialog id="signDialog" aria-labelledby="signTitle">
+<h2 id="signTitle">Sign off</h2>
+<p class="muted" id="signPerson"></p>
+<p id="signExisting" class="sign-existing" hidden></p>
+<form id="signForm">
+<div class="sign-fields">
+<label for="signType">ID type</label><select id="signType" required><option value="staff">Staff ID</option><option value="contractor">Contractor ID</option></select>
+<div class="id-field"><label for="signId">ID number</label><input id="signId" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" required placeholder="Enter your ID number"></div>
+</div>
+<div class="sign-attestation"><label><input id="signConfirm" type="checkbox" required><span>I confirm this is my ID and I approve this handover.</span></label></div>
+<p class="sign-error" id="signError" role="alert" hidden></p>
+<div class="dialog-actions"><button type="button" id="clearSign" class="danger" hidden>Remove</button><button type="button" id="cancelSign" class="secondary">Cancel</button><button type="submit" id="applySign" class="primary">Confirm</button></div>
+</form>
+</dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <div id="printSheet" aria-hidden="true"></div>
 <script>
@@ -178,30 +200,35 @@ const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Mat
 const localDate=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const categories={milling:'Milling',packing:'Packing Plant'};
 const fields=[['equipment','Equipment name'],['reportedTo','Reported to'],['stopTime','Stop time'],['reportTime','Report time'],['handoverTime','Handover time'],['startupTime','Start-up time'],['maintenanceName','Name'],['productionName','Name']];
-function emptyItem(){return {id:uid(),equipment:'',reportedTo:'',stopTime:'',reportTime:'',handoverTime:'',startupTime:'',maintenanceName:'',maintenanceSignature:[],productionName:'',productionSignature:[]}}
-function emptySheet(category){return {id:null,category,noteNo:'',date:localDate(),shift:'',items:[emptyItem()],verifier:'',verificationSignature:[]}}
+function emptyItem(){return {id:uid(),equipment:'',reportedTo:'',stopTime:'',reportTime:'',handoverTime:'',startupTime:'',maintenanceName:'',maintenanceSignature:null,productionName:'',productionSignature:null}}
+function emptySheet(category){return {id:null,category,noteNo:'',date:localDate(),shift:'',items:[emptyItem()],verifier:'',verificationSignature:null}}
 let category='milling',view='entry',form=emptySheet(category),dirty=false,toastTimer,loadFailed=false;
 function readRecords(){try{const raw=localStorage.getItem(KEY);if(!raw)return [];const parsed=JSON.parse(raw);if(!Array.isArray(parsed)||parsed.some(s=>!s||!categories[s.category]||!Array.isArray(s.items)||typeof s.id!=='string'))throw Error('Invalid record store');return parsed}catch(e){loadFailed=true;return []}}
 let records=readRecords();
 function notify(text){$('toast').textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$('toast').hidden=true},3500)}
 function persist(next){if(loadFailed){notify('Existing records could not be read. Storage has not been changed.');return false}try{localStorage.setItem(KEY,JSON.stringify(next));records=next;return true}catch(e){notify('Could not save on this device. Back up records and free storage.');return false}}
-function signed(sig){return Array.isArray(sig)&&sig.some(s=>Array.isArray(s)&&s.length>0)}
+function validId(value){return typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,39}$/.test(value)}
+function signed(sig){return !!sig&&!Array.isArray(sig)&&['staff','contractor'].includes(sig.type)&&validId(sig.id)&&typeof sig.signedAt==='string'&&Number.isFinite(Date.parse(sig.signedAt))}
+function legacySigned(sig){return Array.isArray(sig)&&sig.some(s=>Array.isArray(s)&&s.length>0)}
+function maskedId(id){return id.length>4?'••••'+id.slice(-4):'•'.repeat(id.length)}
+function signatureText(sig,full=false){if(!signed(sig))return legacySigned(sig)?'Legacy signature — ID sign-off required':'';return (sig.type==='staff'?'Staff ID ':'Contractor ID ')+(full?sig.id:maskedId(sig.id))+' · '+new Date(sig.signedAt).toLocaleString()}
+function clearItemSignatures(item,card){for(const key of ['maintenanceSignature','productionSignature'])if(signed(item[key])||legacySigned(item[key])){item[key]=null;const b=card.querySelector('[data-sign="'+key+'"]');if(b)b.textContent='Sign'}}
 function isComplete(s){return s.items.length>0&&s.items.every(i=>i.equipment.trim()&&i.reportedTo.trim()&&i.stopTime&&i.reportTime&&i.handoverTime&&i.startupTime&&i.maintenanceName.trim()&&i.productionName.trim()&&signed(i.maintenanceSignature)&&signed(i.productionSignature))&&!!s.verifier.trim()&&signed(s.verificationSignature)}
-function signText(sig){return signed(sig)?'Signed ✓':'Sign'}
+function signText(sig){return signed(sig)?'Signed ✓':legacySigned(sig)?'Re-sign':'Sign'}
 function syncVerify(){ $('verifySign').textContent=signText(form.verificationSignature);$('verifySign').classList.toggle('signed',signed(form.verificationSignature)) }
-function markChanged(clearVerify=true){dirty=true;if(clearVerify&&signed(form.verificationSignature)){form.verificationSignature=[];syncVerify();notify('Sheet changed. Verify again before finalizing.')} }
+function markChanged(clearVerify=true){dirty=true;if(clearVerify&&(signed(form.verificationSignature)||legacySigned(form.verificationSignature))){form.verificationSignature=null;syncVerify();notify('Sheet changed. Verify again before finalizing.')} }
 function setCategory(next){if(next===category)return;if(dirty&&!confirm('Switch section and discard unsaved changes?'))return;category=next;form=emptySheet(category);dirty=false;renderForm();updateNav();if(view==='history')renderHistory()}
 function updateNav(){ $('millTab').setAttribute('aria-pressed',String(category==='milling'));$('packingTab').setAttribute('aria-pressed',String(category==='packing'));$('entryTab').setAttribute('aria-pressed',String(view==='entry'));$('historyTab').setAttribute('aria-pressed',String(view==='history'));$('entry').hidden=view!=='entry';$('history').hidden=view!=='history'}
 function switchView(next){view=next;updateNav();if(view==='history')renderHistory();window.scrollTo(0,0)}
 function newForm(){if(dirty&&!confirm('Discard unsaved changes?'))return;form=emptySheet(category);dirty=false;renderForm();switchView('entry')}
 function updateSummary(card,item,index){card.querySelector('.item-number').textContent=String(index+1);card.querySelector('.item-title').textContent=item.equipment.trim()||'Equipment '+(index+1);card.querySelector('.item-status').textContent=item.startupTime?'Started':'Pending'}
-function itemField(item,key,label,card,index,stacked=false){const row=el('div','row'+(stacked?' stacked':''));const id='f-'+item.id+'-'+key;const lab=el('label','',label);lab.htmlFor=id;const input=el(stacked?'textarea':'input');input.id=id;input.value=item[key]||'';if(!stacked){input.type=key.endsWith('Time')?'time':'text';if(input.type==='text'){input.placeholder='Enter name';input.maxLength=120}}else{input.placeholder='Enter equipment name';input.rows=2;input.maxLength=500}if(key==='equipment')input.required=true;input.addEventListener('input',()=>{if(item[key]===input.value)return;item[key]=input.value;if(key==='maintenanceName'||key==='productionName'){const sigKey=key.replace('Name','Signature');if(signed(item[sigKey])){item[sigKey]=[];card.querySelector('[data-sign="'+sigKey+'"]').textContent='Sign'}}markChanged();updateSummary(card,item,index)});row.append(lab,input);return row}
-function itemSign(item,key,label){const row=el('div','row');const b=button(signText(item[key]),()=>{const nameKey=key.replace('Signature','Name');if(!item[nameKey].trim()){notify('Enter the representative’s name first.');document.getElementById('f-'+item.id+'-'+nameKey)?.focus();return}openSignature(label,item[key],strokes=>{item[key]=strokes;b.textContent=signText(strokes);markChanged()})},'sign-btn');b.dataset.sign=key;b.setAttribute('aria-label',label);row.append(el('span','row-label','Signature'),b);return row}
+function itemField(item,key,label,card,index,stacked=false){const row=el('div','row'+(stacked?' stacked':''));const id='f-'+item.id+'-'+key;const lab=el('label','',label);lab.htmlFor=id;const input=el(stacked?'textarea':'input');input.id=id;input.value=item[key]||'';if(!stacked){input.type=key.endsWith('Time')?'time':'text';if(input.type==='text'){input.placeholder='Enter name';input.maxLength=120}}else{input.placeholder='Enter equipment name';input.rows=2;input.maxLength=500}if(key==='equipment')input.required=true;input.addEventListener('input',()=>{if(item[key]===input.value)return;item[key]=input.value;if(key==='maintenanceName'||key==='productionName'){const sigKey=key.replace('Name','Signature');if(signed(item[sigKey])||legacySigned(item[sigKey])){item[sigKey]=null;card.querySelector('[data-sign="'+sigKey+'"]').textContent='Sign'}}else{clearItemSignatures(item,card)}markChanged();updateSummary(card,item,index)});row.append(lab,input);return row}
+function itemSign(item,key,label){const row=el('div','row');const b=button(signText(item[key]),()=>{const nameKey=key.replace('Signature','Name');if(!item[nameKey].trim()){notify('Enter the representative’s name first.');document.getElementById('f-'+item.id+'-'+nameKey)?.focus();return}openSignature(label,item[nameKey],item[key],signature=>{item[key]=signature;b.textContent=signText(signature);markChanged()})},'sign-btn');b.dataset.sign=key;b.setAttribute('aria-label',label);row.append(el('span','row-label','Signature'),b);return row}
 function renderItems(openId){const previous=new Set([...$('items').querySelectorAll('details[open]')].map(d=>d.dataset.id));$('items').replaceChildren();form.items.forEach((item,i)=>{const card=el('details','equipment-card');card.dataset.id=item.id;card.open=openId?item.id===openId||previous.has(item.id):previous.has(item.id)||form.items.length===1;const summary=el('summary');summary.append(el('span','item-number'),el('span','item-title'),el('span','item-status'),el('span','chevron'));card.append(summary);updateSummary(card,item,i);const body=el('div','item-body');body.append(itemField(item,'equipment','Equipment name',card,i,true),itemField(item,'reportedTo','Reported to',card,i));body.append(el('h3','','Timing'));const timing=el('div','subgroup');for(const [key,label] of fields.slice(2,6))timing.append(itemField(item,key,label,card,i));body.append(timing,el('h3','','Maintenance representative'));const maintenance=el('div','subgroup');maintenance.append(itemField(item,'maintenanceName','Name',card,i),itemSign(item,'maintenanceSignature','Maintenance signature'));body.append(maintenance,el('h3','','Production representative'));const production=el('div','subgroup');production.append(itemField(item,'productionName','Name',card,i),itemSign(item,'productionSignature','Production signature'));body.append(production);const remove=button('Remove equipment',()=>{if(!confirm('Remove this equipment from the sheet?'))return;form.items=form.items.filter(x=>x.id!==item.id);if(!form.items.length)form.items.push(emptyItem());markChanged();renderItems()},'remove');body.append(remove);card.append(body);$('items').append(card)});$('equipmentCount').textContent='('+form.items.length+')'}
 function renderForm(){$('entryTitle').textContent=form.id?'Edit handover':'New handover';$('newSheet').hidden=!form.id;for(const k of ['noteNo','date','shift','verifier'])$(k).value=form[k]||'';syncVerify();$('items').replaceChildren();renderItems(form.items[0]?.id)}
-for(const k of ['noteNo','date','shift','verifier'])$(k).addEventListener('input',()=>{if(form[k]===$(k).value)return;form[k]=$(k).value;markChanged()});
+for(const k of ['noteNo','date','shift','verifier'])$(k).addEventListener('input',()=>{if(form[k]===$(k).value)return;form[k]=$(k).value;if(k!=='verifier'){for(const item of form.items){const card=[...$('items').querySelectorAll('details')].find(d=>d.dataset.id===item.id);if(card)clearItemSignatures(item,card)}}markChanged()});
 $('addItem').onclick=()=>{const item=emptyItem();form.items.push(item);markChanged();renderItems(item.id);const input=document.getElementById('f-'+item.id+'-equipment');input?.focus()};
-$('verifySign').onclick=()=>{if(!form.verifier.trim()){notify('Enter the verifying representative’s name first.');$('verifier').focus();return}openSignature('Production verification',form.verificationSignature,strokes=>{form.verificationSignature=strokes;markChanged(false);syncVerify()})};
+$('verifySign').onclick=()=>{if(!form.verifier.trim()){notify('Enter the verifying representative’s name first.');$('verifier').focus();return}openSignature('Production verification',form.verifier,form.verificationSignature,signature=>{form.verificationSignature=signature;markChanged(false);syncVerify()})};
 $('millTab').onclick=()=>setCategory('milling');$('packingTab').onclick=()=>setCategory('packing');
 $('entryTab').onclick=()=>switchView('entry');$('historyTab').onclick=()=>switchView('history');$('newSheet').onclick=newForm;$('historyNew').onclick=newForm;
 function validate(){for(const k of ['date','shift'])if(!String(form[k]).trim()){notify(k==='date'?'Choose a date.':'Enter the shift.');$(k).focus();return false}for(const item of form.items){if(!item.equipment.trim()){notify('Enter the equipment name.');const input=document.getElementById('f-'+item.id+'-equipment');input.closest('details').open=true;input.focus();return false}for(const role of ['maintenance','production'])if(signed(item[role+'Signature'])&&!item[role+'Name'].trim()){notify('Enter the representative’s name.');const input=document.getElementById('f-'+item.id+'-'+role+'Name');input.closest('details').open=true;input.focus();return false}}return true}
@@ -212,25 +239,46 @@ function updateRecord(id,change){const next=records.map(s=>s.id===id?{...s,...ch
 function renderHistory(){const list=$('historyList');list.replaceChildren();const filtered=filterRecords();if(loadFailed){list.append(el('div','empty','Stored records could not be read. Do not clear browser data.'));return}if(!filtered.length){list.append(el('div','empty',$('statusFilter').value==='trash'?'Recycle bin is empty.':'No handovers found.'));return}for(const s of filtered){const card=el('article','history-card');const top=el('div','line');const heading=el('h3','',s.noteNo?'Note '+s.noteNo:s.items[0]?.equipment||'Handover');const state=s.deletedAt?'Deleted':isComplete(s)?'Complete':'In progress';top.append(heading,el('span','pill'+(state==='Complete'?' complete':''),state));card.append(top,el('p','',s.date+' · '+s.shift+' · '+s.items.length+' equipment'),el('p','',s.items.map(i=>i.equipment).join(' · ')));const actions=el('div','card-actions');if(s.deletedAt){actions.append(button('Restore',()=>{if(updateRecord(s.id,{deletedAt:null}))notify('Restored.')}),button('Delete permanently',()=>{if(confirm('Permanently delete this handover?')){if(persist(records.filter(x=>x.id!==s.id)))renderHistory()}},'danger'))}else{actions.append(button('Open / edit',()=>openRecord(s)),button('Print / PDF',()=>printRecord(s)),button('Move to bin',()=>{if(confirm('Move this handover to the recycle bin?'))updateRecord(s.id,{deletedAt:new Date().toISOString()})},'danger'))}card.append(actions);list.append(card)}}
 $('search').oninput=renderHistory;$('statusFilter').onchange=renderHistory;
 function download(name,content,type){const u=URL.createObjectURL(new Blob([content],{type}));const a=el('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500)}
-$('exportBackup').onclick=()=>download('equipment-handover-backup-'+localDate()+'.json',JSON.stringify({version:1,exportedAt:new Date().toISOString(),records},null,2),'application/json');
+$('exportBackup').onclick=()=>{if(!confirm('This backup contains full staff and contractor IDs. Store it securely. Continue?'))return;download('equipment-handover-backup-'+localDate()+'.json',JSON.stringify({version:1,exportedAt:new Date().toISOString(),records},null,2),'application/json')};
 function csvCell(v){let s=String(v??'');if(/^[\s]*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}
-$('exportCsv').onclick=()=>{const data=filterRecords();if(!data.length){notify('No records to export.');return}const cols=['Section','Note no.','Date','Shift','Stop time','Equipment name','Reported to','Report time','Handover time','Start-up time','Maintenance representative','Maintenance signed','Production representative','Production signed','Verified by','Verification signed','Status'];const rows=[cols];for(const s of data)for(const i of s.items)rows.push([categories[s.category],s.noteNo,s.date,s.shift,i.stopTime,i.equipment,i.reportedTo,i.reportTime,i.handoverTime,i.startupTime,i.maintenanceName,signed(i.maintenanceSignature)?'Yes':'No',i.productionName,signed(i.productionSignature)?'Yes':'No',s.verifier,signed(s.verificationSignature)?'Yes':'No',s.deletedAt?'Deleted':isComplete(s)?'Complete':'In progress']);download('handover-'+category+'-'+localDate()+'.csv','\uFEFF'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8')};
-function signatureSvg(strokes){const ns='http://www.w3.org/2000/svg';const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 300 120');svg.setAttribute('preserveAspectRatio','xMidYMid meet');for(const stroke of strokes||[]){const pts=stroke.filter(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1]));if(!pts.length)continue;const path=document.createElementNS(ns,'path');let d=pts.map((p,i)=>(i?'L':'M')+(p[0]*300).toFixed(2)+' '+(p[1]*120).toFixed(2)).join(' ');if(pts.length===1)d+=' l0.1 0';path.setAttribute('d',d);path.setAttribute('stroke','#111');path.setAttribute('stroke-width','2');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');path.setAttribute('fill','none');svg.append(path)}return svg}
-function printRecord(s){const host=$('printSheet');host.replaceChildren();host.append(el('div','','GHACEM · Heidelberg Materials'),el('h1','','Equipment handover note — '+(s.category==='milling'?'Mill section':'Packing section')));const meta=el('div','print-meta');meta.append(el('span','','Date: '+s.date),el('span','','Shift: '+s.shift),el('span','','No.: '+(s.noteNo||'—')));host.append(meta);const table=el('table');const head=el('thead');const r1=el('tr');for(const label of ['Stop time','Equipment name','Reported to','Report time','Handover time','Start-up time']){const th=el('th','',label);th.rowSpan=2;r1.append(th)}for(const label of ['Maintenance rep.','Production rep.']){const th=el('th','',label);th.colSpan=2;r1.append(th)}const r2=el('tr');for(const label of ['Name','Sign.','Name','Sign.'])r2.append(el('th','',label));head.append(r1,r2);table.append(head);const body=el('tbody');for(const i of s.items){const tr=el('tr');for(const k of ['stopTime','equipment','reportedTo','reportTime','handoverTime','startupTime','maintenanceName','maintenanceSignature','productionName','productionSignature']){const td=el('td');if(k.endsWith('Signature')){if(signed(i[k]))td.append(signatureSvg(i[k]))}else td.textContent=i[k]||'';tr.append(td)}body.append(tr)}table.append(body);host.append(table);const verify=el('div','verification');verify.append(el('span','','Verification by production rep.: '+(s.verifier||'')));if(signed(s.verificationSignature))verify.append(signatureSvg(s.verificationSignature));host.append(verify);window.print()}
-let strokes=[],current=null,callback=null,pointer=null;
-const canvas=$('pad'),ctx=canvas.getContext('2d'),dialog=$('signDialog');
-function redraw(){const r=canvas.getBoundingClientRect();if(!r.width)return;const dpr=Math.min(window.devicePixelRatio||1,3);canvas.width=Math.round(r.width*dpr);canvas.height=Math.round(r.height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.strokeStyle='#1c1c1e';ctx.fillStyle='#1c1c1e';ctx.lineWidth=2.2;ctx.lineCap='round';ctx.lineJoin='round';for(const stroke of strokes){if(!stroke.length)continue;ctx.beginPath();ctx.moveTo(stroke[0][0]*r.width,stroke[0][1]*r.height);for(const p of stroke.slice(1))ctx.lineTo(p[0]*r.width,p[1]*r.height);if(stroke.length===1){ctx.arc(stroke[0][0]*r.width,stroke[0][1]*r.height,1,0,Math.PI*2);ctx.fill()}else ctx.stroke()}}
-function point(e){const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))].map(n=>Math.round(n*10000)/10000)}
-canvas.addEventListener('pointerdown',e=>{if(pointer!==null)return;e.preventDefault();pointer=e.pointerId;canvas.setPointerCapture(pointer);current=[point(e)];strokes.push(current);redraw()});
-canvas.addEventListener('pointermove',e=>{if(e.pointerId!==pointer||!current)return;e.preventDefault();const p=point(e),last=current[current.length-1];if(Math.hypot(p[0]-last[0],p[1]-last[1])>.003){current.push(p);redraw()}});
-function endStroke(e){if(e.pointerId!==pointer)return;pointer=null;current=null}
-canvas.addEventListener('pointerup',endStroke);canvas.addEventListener('pointercancel',endStroke);canvas.addEventListener('lostpointercapture',endStroke);
-function openSignature(label,existing,done){strokes=clone(existing||[]);current=null;pointer=null;callback=done;$('signTitle').textContent=label;dialog.showModal();requestAnimationFrame(redraw)}
-$('clearSign').onclick=()=>{strokes=[];current=null;pointer=null;redraw()};
+$('exportCsv').onclick=()=>{const data=filterRecords();if(!data.length){notify('No records to export.');return}const full=confirm('Include full staff and contractor IDs in this export? Choose Cancel for masked IDs.');const cols=['Section','Note no.','Date','Shift','Stop time','Equipment name','Reported to','Report time','Handover time','Start-up time','Maintenance representative','Maintenance ID sign-off','Production representative','Production ID sign-off','Verified by','Verification ID sign-off','Status'];const rows=[cols];for(const s of data)for(const i of s.items)rows.push([categories[s.category],s.noteNo,s.date,s.shift,i.stopTime,i.equipment,i.reportedTo,i.reportTime,i.handoverTime,i.startupTime,i.maintenanceName,signatureText(i.maintenanceSignature,full),i.productionName,signatureText(i.productionSignature,full),s.verifier,signatureText(s.verificationSignature,full),s.deletedAt?'Deleted':isComplete(s)?'Complete':'In progress']);download('handover-'+category+'-'+localDate()+'.csv','\uFEFF'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8')};
+function printRecord(s){const full=confirm('Include full staff and contractor IDs on the printed sheet? Choose Cancel for masked IDs.');const host=$('printSheet');host.replaceChildren();host.append(el('div','','GHACEM · Heidelberg Materials'),el('h1','','Equipment handover note — '+(s.category==='milling'?'Mill section':'Packing section')));const meta=el('div','print-meta');meta.append(el('span','','Date: '+s.date),el('span','','Shift: '+s.shift),el('span','','No.: '+(s.noteNo||'—')));host.append(meta);const table=el('table');const head=el('thead');const r1=el('tr');for(const label of ['Stop time','Equipment name','Reported to','Report time','Handover time','Start-up time']){const th=el('th','',label);th.rowSpan=2;r1.append(th)}for(const label of ['Maintenance rep.','Production rep.']){const th=el('th','',label);th.colSpan=2;r1.append(th)}const r2=el('tr');for(const label of ['Name','ID sign-off','Name','ID sign-off'])r2.append(el('th','',label));head.append(r1,r2);table.append(head);const body=el('tbody');for(const i of s.items){const tr=el('tr');for(const k of ['stopTime','equipment','reportedTo','reportTime','handoverTime','startupTime','maintenanceName','maintenanceSignature','productionName','productionSignature']){const td=el('td');if(k.endsWith('Signature')){td.textContent=signatureText(i[k],full)}else td.textContent=i[k]||'';tr.append(td)}body.append(tr)}table.append(body);host.append(table);const verify=el('div','verification');verify.append(el('span','','Verification by production rep.: '+(s.verifier||'')));if(signed(s.verificationSignature)||legacySigned(s.verificationSignature))verify.append(el('span','',signatureText(s.verificationSignature,full)));host.append(verify);window.print()}
+let signatureCallback=null;
+const dialog=$('signDialog');
+function openSignature(label,name,existing,done){
+  signatureCallback=done;
+  $('signTitle').textContent=label;
+  $('signPerson').textContent=name;
+  $('signExisting').hidden=!(signed(existing)||legacySigned(existing));
+  $('signExisting').textContent=signatureText(existing);
+  $('signType').value=signed(existing)?existing.type:'staff';
+  $('signId').value='';
+  $('signConfirm').checked=false;
+  $('signError').hidden=true;
+  $('clearSign').hidden=!(signed(existing)||legacySigned(existing));
+  dialog.showModal();
+  requestAnimationFrame(()=>$('signId').focus());
+}
+$('signForm').addEventListener('submit',event=>{
+  event.preventDefault();
+  const id=$('signId').value.trim(),type=$('signType').value;
+  if(!validId(id)||!['staff','contractor'].includes(type)||!$('signConfirm').checked){
+    $('signError').textContent='Enter a valid ID number and confirm your approval.';
+    $('signError').hidden=false;
+    return;
+  }
+  const done=signatureCallback;
+  signatureCallback=null;
+  $('signId').value='';
+  dialog.close();
+  done?.({type,id,signedAt:new Date().toISOString()});
+});
+$('clearSign').onclick=()=>{
+  if(!confirm('Remove this sign-off?'))return;
+  const done=signatureCallback;signatureCallback=null;dialog.close();done?.(null);
+};
 $('cancelSign').onclick=()=>dialog.close();
-$('applySign').onclick=()=>{const done=callback;const result=clone(strokes);dialog.close();done?.(result)};
-dialog.addEventListener('close',()=>{pointer=null;current=null;callback=null});
-window.addEventListener('resize',()=>{if(dialog.open)redraw()});
+dialog.addEventListener('close',()=>{signatureCallback=null;$('signId').value='';$('signConfirm').checked=false;$('signError').hidden=true});
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 renderForm();updateNav();if(loadFailed)notify('Device records could not be loaded.');
 </script>
